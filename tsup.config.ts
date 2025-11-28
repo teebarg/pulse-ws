@@ -7,7 +7,7 @@ export default defineConfig({
     sourcemap: true,
     splitting: false,
     minify: false,
-    external: ["react", "vue"],
+    external: ["react"],
     target: "es2020",
     bundle: true,
     silent: false,
