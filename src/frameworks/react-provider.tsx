@@ -42,16 +42,10 @@ export const WebSocketProvider = ({
 }: WebSocketProviderProps) => {
     const [isConnected, setIsConnected] = useState(false);
     const [lastMessage, setLastMessage] = useState<any>(null);
-
-    // Lazy-init: the client must exist synchronously on first render, not
-    // only after the effect below runs. Child components can call
-    // `subscribe` from their own effects, and effects fire bottom-up
-    // (children before parents), so if the client were only created
-    // inside this provider's useEffect, a child's first subscribe call
-    // could silently no-op against a null client.
     const clientRef = useRef<WebSocketClient | null>(null);
-    if (!clientRef.current) {
-        clientRef.current = new WebSocketClient({
+
+    const createClient = useCallback(() => {
+        return new WebSocketClient({
             url,
             protocols,
             reconnect,
@@ -60,10 +54,27 @@ export const WebSocketProvider = ({
             heartbeatInterval,
             debug,
         });
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [url]);
+
+    // Lazy-init at render time: children can call `subscribe` from their own
+    // effects, and effects fire bottom-up (children before parents), so the
+    // client must exist synchronously before this provider's own effect runs.
+    if (!clientRef.current) {
+        clientRef.current = createClient();
     }
 
     useEffect(() => {
-        const client = clientRef.current!;
+        // Defensive re-create: React StrictMode (dev only) simulates an
+        // unmount+remount by running cleanup then re-running this effect,
+        // WITHOUT re-running the component's render function in between.
+        // Our cleanup nulls clientRef.current on "unmount", so without this
+        // check the simulated "remount" would run against a null client.
+        if (!clientRef.current) {
+            clientRef.current = createClient();
+        }
+
+        const client = clientRef.current;
 
         const unsubOpen = client.onOpen(() => {
             setIsConnected(true);
@@ -93,20 +104,17 @@ export const WebSocketProvider = ({
             client.disconnect();
             clientRef.current = null;
         };
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [url]);
+    }, [createClient]);
 
     const send = useCallback((data: any) => {
         clientRef.current?.send(data);
     }, []);
 
     const subscribe = useCallback((handler: MessageHandler) => {
-        if (!clientRef.current) return () => { };
+        if (!clientRef.current) return () => {};
         return clientRef.current.onMessage(handler);
     }, []);
 
-    // Memoized so consumers that only use `subscribe`/`send` (and never
-    // read `isConnected`/`lastMessage`) don't re-render on every message.
     const value: WebSocketContextType = useMemo(
         () => ({
             isConnected,
@@ -131,15 +139,6 @@ export function useWebSocket() {
     return context;
 }
 
-/**
- * Fires `handler` for every message received while subscribed.
- * Does NOT replay the last message on mount, so it's safe to use in
- * components that remount often (e.g. route components) without
- * re-triggering side effects for stale/already-handled messages.
- *
- * `deps` controls when the subscription is torn down and re-created,
- * same as a normal useEffect dependency array.
- */
 export function useWebSocketMessage(handler: MessageHandler, deps: any[] = []) {
     const { subscribe } = useWebSocket();
     const handlerRef = useRef(handler);
@@ -151,12 +150,6 @@ export function useWebSocketMessage(handler: MessageHandler, deps: any[] = []) {
     }, deps);
 }
 
-/**
- * Accumulates messages (optionally filtered) into state.
- * NOTE: pass a memoized `filter` (useCallback) if you provide one —
- * a new inline function every render will cause unsubscribe/resubscribe
- * on every render of the calling component.
- */
 export function useWebSocketSubscription<T = any>(filter?: (data: any) => boolean) {
     const { subscribe } = useWebSocket();
     const [messages, setMessages] = useState<T[]>([]);
