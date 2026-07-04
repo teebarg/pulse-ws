@@ -1,6 +1,6 @@
 {
     "name": "pulsews",
-    "version": "1.0.1",
+    "version": "1.0.2",
     "description": "PulseWS — A robust, easy-to-use WebSocket SDK for real-time apps.",
     "type": "module",
     "main": "./dist/index.cjs",
