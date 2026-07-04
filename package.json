@@ -1,6 +1,6 @@
 {
     "name": "pulsews",
-    "version": "1.0.1",
+    "version": "1.0.2",
     "description": "PulseWS — A robust, easy-to-use WebSocket SDK for real-time apps.",
     "type": "module",
     "main": "./dist/index.cjs",
@@ -22,7 +22,7 @@
         "dist"
     ],
     "scripts": {
-        "clean": "rm -rf dist",
+        "clean": "rimraf dist",
         "prepare": "npm run build",
         "build": "tsup src/index.ts --format cjs,esm --dts",
         "dev": "tsup src/index.ts --format cjs,esm --dts --watch",
@@ -50,6 +50,7 @@
     "devDependencies": {
         "@types/react": "^19.2.7",
         "react": "^19.2.0",
+        "rimraf": "^6.1.3",
         "tsup": "^8.5.1",
         "typescript": "^5.1.3"
     }
