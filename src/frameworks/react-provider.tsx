@@ -1,4 +1,13 @@
-import { createContext, useContext, useEffect, useRef, useState, ReactNode } from "react";
+import {
+    createContext,
+    useCallback,
+    useContext,
+    useEffect,
+    useMemo,
+    useRef,
+    useState,
+    ReactNode,
+} from "react";
 import { WebSocketClient } from "../core";
 import { MessageHandler, WebSocketContextType } from "../types";
 
@@ -33,10 +42,16 @@ export const WebSocketProvider = ({
 }: WebSocketProviderProps) => {
     const [isConnected, setIsConnected] = useState(false);
     const [lastMessage, setLastMessage] = useState<any>(null);
-    const clientRef = useRef<WebSocketClient | null>(null);
 
-    useEffect(() => {
-        const client = new WebSocketClient({
+    // Lazy-init: the client must exist synchronously on first render, not
+    // only after the effect below runs. Child components can call
+    // `subscribe` from their own effects, and effects fire bottom-up
+    // (children before parents), so if the client were only created
+    // inside this provider's useEffect, a child's first subscribe call
+    // could silently no-op against a null client.
+    const clientRef = useRef<WebSocketClient | null>(null);
+    if (!clientRef.current) {
+        clientRef.current = new WebSocketClient({
             url,
             protocols,
             reconnect,
@@ -45,8 +60,10 @@ export const WebSocketProvider = ({
             heartbeatInterval,
             debug,
         });
+    }
 
-        clientRef.current = client;
+    useEffect(() => {
+        const client = clientRef.current!;
 
         const unsubOpen = client.onOpen(() => {
             setIsConnected(true);
@@ -74,25 +91,32 @@ export const WebSocketProvider = ({
             unsubError();
             unsubMessage();
             client.disconnect();
+            clientRef.current = null;
         };
+        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [url]);
 
-    const send = (data: any) => {
+    const send = useCallback((data: any) => {
         clientRef.current?.send(data);
-    };
+    }, []);
 
-    const subscribe = (handler: MessageHandler) => {
-        if (!clientRef.current) return () => {};
+    const subscribe = useCallback((handler: MessageHandler) => {
+        if (!clientRef.current) return () => { };
         return clientRef.current.onMessage(handler);
-    };
+    }, []);
 
-    const value: WebSocketContextType = {
-        isConnected,
-        lastMessage,
-        send,
-        subscribe,
-        client: clientRef.current,
-    };
+    // Memoized so consumers that only use `subscribe`/`send` (and never
+    // read `isConnected`/`lastMessage`) don't re-render on every message.
+    const value: WebSocketContextType = useMemo(
+        () => ({
+            isConnected,
+            lastMessage,
+            send,
+            subscribe,
+            client: clientRef.current,
+        }),
+        [isConnected, lastMessage, send, subscribe]
+    );
 
     return <WebSocketContext.Provider value={value}>{children}</WebSocketContext.Provider>;
 };
@@ -107,6 +131,32 @@ export function useWebSocket() {
     return context;
 }
 
+/**
+ * Fires `handler` for every message received while subscribed.
+ * Does NOT replay the last message on mount, so it's safe to use in
+ * components that remount often (e.g. route components) without
+ * re-triggering side effects for stale/already-handled messages.
+ *
+ * `deps` controls when the subscription is torn down and re-created,
+ * same as a normal useEffect dependency array.
+ */
+export function useWebSocketMessage(handler: MessageHandler, deps: any[] = []) {
+    const { subscribe } = useWebSocket();
+    const handlerRef = useRef(handler);
+    handlerRef.current = handler;
+
+    useEffect(() => {
+        return subscribe((data) => handlerRef.current(data));
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, deps);
+}
+
+/**
+ * Accumulates messages (optionally filtered) into state.
+ * NOTE: pass a memoized `filter` (useCallback) if you provide one —
+ * a new inline function every render will cause unsubscribe/resubscribe
+ * on every render of the calling component.
+ */
 export function useWebSocketSubscription<T = any>(filter?: (data: any) => boolean) {
     const { subscribe } = useWebSocket();
     const [messages, setMessages] = useState<T[]>([]);
